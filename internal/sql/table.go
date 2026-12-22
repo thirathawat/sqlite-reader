@@ -170,7 +170,7 @@ func newColumn(statement string, definition []token, isStrict bool) (Column, err
 		column.Collation = LowerASCII(collation[0].text)
 	}
 	if expression := lastClause(definition, "DEFAULT"); len(expression) > 0 {
-		value, _, ok := cutDefault(expression, column.Affinity)
+		value, ok := defaultLiteral(expression, column.Affinity)
 		if ok {
 			column.Default = value
 		} else {
@@ -267,17 +267,26 @@ func lastClause(definition []token, keyword string) []token {
 	}
 }
 
-// cutDefault splits tokens into the literal at their start and the rest. If they don't start with a literal, ok is false.
-func cutDefault(tokens []token, affinity Affinity) (value any, rest []token, ok bool) {
+// defaultLiteral returns the literal at the start of tokens, which can be in parentheses. If there is no such literal, ok is
+// false.
+func defaultLiteral(tokens []token, affinity Affinity) (value any, ok bool) {
+	depth := slices.IndexFunc(tokens, func(t token) bool { return !t.isSymbol("(") })
+	if depth < 0 {
+		return nil, false
+	}
+	value, rest, ok := cutLiteral(tokens[depth:], affinity)
+	if !ok || len(rest) < depth {
+		return nil, false
+	}
+	// A literal must be the only thing in its parentheses. Otherwise, it's a part of an expression.
+	isWhole := !slices.ContainsFunc(rest[:depth], func(t token) bool { return !t.isSymbol(")") })
+	return value, isWhole
+}
+
+// cutLiteral splits tokens into the literal at their start and the rest. If they don't start with a literal, ok is false.
+func cutLiteral(tokens []token, affinity Affinity) (value any, rest []token, ok bool) {
 	first, rest := tokens[0], tokens[1:]
 	switch {
-	case first.isSymbol("("):
-		items, rest, err := splitList(rest)
-		if err != nil || len(items) != 1 || len(items[0]) == 0 {
-			return nil, nil, false
-		}
-		value, afterValue, ok := cutDefault(items[0], affinity)
-		return value, rest, ok && len(afterValue) == 0
 	case isSign(first) && len(rest) > 0 && rest[0].kind == tokenNumber:
 		value, ok := numberDefault(first.text, rest[0].text, affinity)
 		return value, rest[1:], ok

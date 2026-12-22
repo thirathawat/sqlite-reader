@@ -118,6 +118,13 @@ func TestParseCreateTable(t *testing.T) {
 				withDefault("f", BlobAffinity, int64(255)), column("e", BlobAffinity),
 			},
 		},
+		"clause after a default in parentheses": {
+			statement: "CREATE TABLE t (a DEFAULT ((7)) NOT NULL, b DEFAULT (8) COLLATE nocase)",
+			want: []Column{
+				withDefault("a", BlobAffinity, int64(7)),
+				{Name: "b", Affinity: BlobAffinity, Collation: "nocase", Default: int64(8)},
+			},
+		},
 		"defaults that need evaluation": {
 			statement: `CREATE TABLE t (a DEFAULT (1 + 2), b DEFAULT CURRENT_TIMESTAMP, c DEFAULT (abs(1)), d DEFAULT -'1',
 				e DEFAULT (-1 + 2), f DEFAULT ((1) + 2),
