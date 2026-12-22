@@ -11,14 +11,17 @@ import (
 	"strings"
 
 	"github.com/thirathawat/sqlite-reader/internal/dbfile"
+	"github.com/thirathawat/sqlite-reader/internal/query"
+	"github.com/thirathawat/sqlite-reader/internal/sql"
 )
 
 const usage = `Read a SQLite database file without changing it.
 
 Usage:
-  sqlite-reader tables FILE     Print the names of the tables
-  sqlite-reader schema FILE     Print the SQL statements that create the schema
-  sqlite-reader help            Print this help
+  sqlite-reader tables FILE       Print the names of the tables
+  sqlite-reader schema FILE       Print the SQL statements that create the schema
+  sqlite-reader query FILE SQL    Print the result of a SELECT statement
+  sqlite-reader help              Print this help
 `
 
 // errUsage marks an error in the command-line arguments.
@@ -47,20 +50,37 @@ func run(args []string, output io.Writer) error {
 		_, err := io.WriteString(output, usage)
 		return err
 	case "tables":
-		return readDatabase(command, args, output, printTables)
+		if err := checkArgCount(command, args, 1); err != nil {
+			return err
+		}
+		return readDatabase(args[0], output, printTables)
 	case "schema":
-		return readDatabase(command, args, output, printSchema)
+		if err := checkArgCount(command, args, 1); err != nil {
+			return err
+		}
+		return readDatabase(args[0], output, printSchema)
+	case "query":
+		if err := checkArgCount(command, args, 2); err != nil {
+			return err
+		}
+		return readDatabase(args[0], output, func(file *dbfile.File, output io.Writer) error {
+			return printQuery(file, args[1], output)
+		})
 	default:
 		return fmt.Errorf("unknown command %q: %w", command, errUsage)
 	}
 }
 
-// readDatabase opens the file in args for a command that takes no other argument, and calls printResult.
-func readDatabase(command string, args []string, output io.Writer, printResult func(*dbfile.File, io.Writer) error) (err error) {
-	if len(args) != 1 {
-		return fmt.Errorf("%s takes 1 argument, got %d: %w", command, len(args), errUsage)
+func checkArgCount(command string, args []string, want int) error {
+	if len(args) != want {
+		return fmt.Errorf("%s needs %d argument(s), got %d: %w", command, want, len(args), errUsage)
 	}
-	file, err := dbfile.Open(args[0])
+	return nil
+}
+
+// readDatabase opens the database file at path and calls printResult with it.
+func readDatabase(path string, output io.Writer, printResult func(*dbfile.File, io.Writer) error) (err error) {
+	file, err := dbfile.Open(path)
 	if err != nil {
 		return err
 	}
@@ -105,20 +125,32 @@ func printSchema(file *dbfile.File, output io.Writer) error {
 		if isInternal(object) {
 			continue
 		}
-		if _, err := fmt.Fprintln(output, terminateStatement(object.SQL)); err != nil {
+		if _, err := fmt.Fprintln(output, sql.Terminate(object.SQL)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// terminateStatement ends a statement with a semicolon, on its own line if the last line might have a comment.
-func terminateStatement(statement string) string {
-	lastLine := statement[strings.LastIndex(statement, "\n")+1:]
-	if strings.Contains(lastLine, "--") {
-		return statement + "\n;"
+// printQuery prints each row of a query's result on a line, with a vertical bar between values.
+func printQuery(file *dbfile.File, statement string, output io.Writer) error {
+	rows, err := query.Run(file, statement)
+	if err != nil {
+		return err
 	}
-	return statement + ";"
+	for row, err := range rows {
+		if err != nil {
+			return err
+		}
+		texts := make([]string, len(row))
+		for i, value := range row {
+			texts[i] = query.Text(value)
+		}
+		if _, err := fmt.Fprintln(output, strings.Join(texts, "|")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // isInternal reports whether SQLite created an object for its own use. SQLite reserves this prefix.

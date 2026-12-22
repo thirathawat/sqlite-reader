@@ -112,13 +112,34 @@ CREATE VIEW noted AS SELECT 1 -- a note
 	}
 }
 
+func TestRunQuery(t *testing.T) {
+	path := sqlitetest.Create(t, `
+		CREATE TABLE pears (id INTEGER PRIMARY KEY, name TEXT, weight REAL, note);
+		INSERT INTO pears VALUES (1, 'Conference', 170, NULL), (2, 'Nashi', 210.5, 'crisp');`)
+	var output strings.Builder
+	if err := run([]string{"query", path, "SELECT * FROM pears"}, &output); err != nil {
+		t.Fatalf("run(query) error = %v", err)
+	}
+	if want := "1|Conference|170.0|\n2|Nashi|210.5|crisp\n"; output.String() != want {
+		t.Errorf("run(query) printed %q, want %q", output.String(), want)
+	}
+}
+
+func TestRunQueryReportsInvalidStatement(t *testing.T) {
+	path := sqlitetest.Create(t, "CREATE TABLE t (a);")
+	err := run([]string{"query", path, "DROP TABLE t"}, &strings.Builder{})
+	if err == nil || errors.Is(err, errUsage) {
+		t.Errorf("run(query) error = %v, want an error about the statement", err)
+	}
+}
+
 func TestRunPrintsHelp(t *testing.T) {
 	for _, arg := range []string{"help", "-h", "-help", "--help"} {
 		var output strings.Builder
 		if err := run([]string{arg}, &output); err != nil {
 			t.Errorf("run(%s) error = %v", arg, err)
 		}
-		for _, command := range []string{"tables FILE", "schema FILE", "help"} {
+		for _, command := range []string{"tables FILE", "schema FILE", "query FILE SQL", "help"} {
 			if !strings.Contains(output.String(), "sqlite-reader "+command) {
 				t.Errorf("run(%s) printed %q, want a line for %q", arg, output.String(), command)
 			}
@@ -133,6 +154,8 @@ func TestRunRejectsInvalidArguments(t *testing.T) {
 		"unknown command": {"dump", path},
 		"no file":         {"tables"},
 		"extra argument":  {"schema", path, "t"},
+		"no statement":    {"query", path},
+		"split statement": {"query", path, "SELECT", "*"},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
