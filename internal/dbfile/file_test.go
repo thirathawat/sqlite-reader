@@ -77,7 +77,7 @@ func TestOpenReportsPendingChangesBeforeShortFile(t *testing.T) {
 	writeFile(t, path, content[:len(content)-4096])
 	writeFile(t, path+"-wal", []byte("the missing page"))
 	// SQLite can recover this database, so the error must not say that it's corrupt.
-	if _, err := Open(path); err == nil || errors.Is(err, errCorrupt) {
+	if _, err := Open(path); err == nil || errors.Is(err, ErrCorrupt) {
 		t.Errorf("Open() error = %v, want an error about the WAL", err)
 	}
 }

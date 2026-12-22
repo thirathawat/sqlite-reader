@@ -109,6 +109,62 @@ func TestRunMatchesSQLite(t *testing.T) {
 				"SELECT count(*) FROM t WHERE a = 1 LIMIT 1",
 			},
 		},
+		"indexes on two tables": {
+			script: `CREATE TABLE other (a); INSERT INTO other VALUES (1), (2); CREATE INDEX other_a ON other (a);
+				CREATE TABLE t (a); INSERT INTO t VALUES (NULL), (5), (7), (9); CREATE INDEX t_a ON t (a);`,
+			statements: []string{
+				"SELECT rowid, a FROM t WHERE a = 5", "SELECT rowid, a FROM t WHERE a > 6", "SELECT rowid, a FROM t WHERE a != 8",
+				"SELECT rowid FROM t WHERE a IS NULL",
+			},
+		},
+		"index on an expression": {
+			script:     `CREATE TABLE t ("null", b); INSERT INTO t VALUES (5, 1); CREATE INDEX t_null ON t (NULL);`,
+			statements: []string{`SELECT b FROM t WHERE "null" = 5`},
+		},
+		"lookups": {
+			script: `PRAGMA page_size = 512;
+				CREATE TABLE t (id INTEGER PRIMARY KEY, words TEXT, folded TEXT COLLATE NOCASE, amount REAL, untyped, part TEXT, down TEXT, other TEXT);
+				WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+				INSERT INTO t SELECT i * 2, 'w' || (i % 50), CASE i % 2 WHEN 0 THEN 'Case' ELSE 'cASE' END || (i % 40), i % 30,
+					CASE i % 3 WHEN 0 THEN i % 20 WHEN 1 THEN '' || (i % 20) ELSE (i % 20) + 0.0 END, 'p' || (i % 10), 'd' || (i % 10), 'O' || (i % 10) FROM n;
+				INSERT INTO t (id) VALUES (-5);
+				CREATE INDEX t_words ON t (words);
+				CREATE INDEX t_folded ON t (folded);
+				CREATE INDEX t_amount ON t (amount);
+				CREATE INDEX t_untyped ON t (untyped);
+				CREATE INDEX t_part ON t (part) WHERE id > 600;
+				CREATE INDEX t_down ON t (down DESC);
+				CREATE INDEX t_other ON t (other COLLATE NOCASE);
+				ALTER TABLE t ADD COLUMN later INT DEFAULT 7;
+				CREATE INDEX t_later ON t (later);
+				INSERT INTO t (id) VALUES (-9223372036854775808);`,
+			statements: []string{
+				"SELECT * FROM t WHERE words = 'w7'",
+				"SELECT id FROM t WHERE words = 'missing'",
+				"SELECT id FROM t WHERE words = NULL",
+				"SELECT id FROM t WHERE words = 'w7' AND id > 400 LIMIT 2",
+				"SELECT id FROM t WHERE id > 400 AND words = 'w7'",
+				"SELECT count(*) FROM t WHERE folded = 'CASE7'",
+				"SELECT id FROM t WHERE amount = 7",
+				"SELECT id FROM t WHERE amount = '7.0'",
+				"SELECT id FROM t WHERE untyped = 7",
+				"SELECT id FROM t WHERE untyped = '7'",
+				"SELECT id FROM t WHERE part = 'p3'",
+				"SELECT id FROM t WHERE down = 'd3'",
+				"SELECT id FROM t WHERE other = 'o3'",
+				"SELECT count(*) FROM t WHERE later = 7",
+				"SELECT * FROM t WHERE id = 400",
+				"SELECT id FROM t WHERE rowid = '400.0'",
+				"SELECT id FROM t WHERE id = 401",
+				"SELECT id FROM t WHERE id = 400.5",
+				"SELECT id FROM t WHERE id = -5",
+				"SELECT id FROM t WHERE id = 'x'",
+				"SELECT id FROM t WHERE id = 9223372036854775808",
+				"SELECT id FROM t WHERE id = -9223372036854775809",
+				"SELECT id FROM t WHERE id = 400 AND words = 'w0'",
+				"SELECT id FROM t WHERE id = 400 AND words = 'w1'",
+			},
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

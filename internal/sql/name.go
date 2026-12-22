@@ -1,5 +1,7 @@
 package sql
 
+import "slices"
+
 // reservedWords has the keywords that SQLite never reads as a name without quotes.
 var reservedWords = []string{
 	"ADD", "ALL", "ALTER", "AND", "AS", "AUTOINCREMENT", "BETWEEN", "CASE", "CHECK", "COLLATE", "COMMIT", "CONSTRAINT",
@@ -9,8 +11,9 @@ var reservedWords = []string{
 	"THEN", "TO", "TRANSACTION", "UNION", "UNIQUE", "UPDATE", "USING", "VALUES", "WHEN", "WHERE",
 }
 
-// expressionWords has the keywords that can be a name, but have another meaning in place of a column.
-var expressionWords = []string{"CAST", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "RAISE"}
+// reservedColumnWords has the keywords that SQLite never reads as the name of a column without quotes. Some of them can be
+// the name of a table, but have another meaning in an expression.
+var reservedColumnWords = slices.Concat(reservedWords, []string{"CAST", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "RAISE"})
 
 // IsSameName reports whether two names of tables or columns are the same. SQLite ignores the case of ASCII letters only.
 func IsSameName(a, b string) bool {

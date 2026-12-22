@@ -29,7 +29,7 @@ func decodeRecord(record []byte) ([]Value, error) {
 	}
 	sizeLength := len(record) - len(afterSize)
 	if size < uint64(sizeLength) || size > uint64(len(record)) {
-		return nil, fmt.Errorf("%w: a record header has the wrong size", errCorrupt)
+		return nil, fmt.Errorf("%w: a record header has the wrong size", ErrCorrupt)
 	}
 
 	types, content := record[sizeLength:size], record[size:]
@@ -42,7 +42,7 @@ func decodeRecord(record []byte) ([]Value, error) {
 		}
 		contentSize := contentSize(serialType)
 		if contentSize > uint64(len(content)) {
-			return nil, fmt.Errorf("%w: a value ends outside its record", errCorrupt)
+			return nil, fmt.Errorf("%w: a value ends outside its record", ErrCorrupt)
 		}
 		value, err := decodeValue(serialType, content[:contentSize])
 		if err != nil {
@@ -52,7 +52,7 @@ func decodeRecord(record []byte) ([]Value, error) {
 		content = content[contentSize:]
 	}
 	if len(content) > 0 {
-		return nil, fmt.Errorf("%w: a record is longer than its values", errCorrupt)
+		return nil, fmt.Errorf("%w: a record is longer than its values", ErrCorrupt)
 	}
 	return values, nil
 }
@@ -94,7 +94,7 @@ func decodeValue(serialType uint64, content []byte) (Value, error) {
 	case serialType <= serialInt64:
 		return decodeInteger(content), nil
 	default:
-		return nil, fmt.Errorf("%w: a value has the reserved serial type %d", errCorrupt, serialType)
+		return nil, fmt.Errorf("%w: a value has the reserved serial type %d", ErrCorrupt, serialType)
 	}
 }
 
@@ -121,5 +121,5 @@ func cutVarint(b []byte) (value uint64, rest []byte, err error) {
 			return value, b[i+1:], nil
 		}
 	}
-	return 0, nil, fmt.Errorf("%w: a number is cut off", errCorrupt)
+	return 0, nil, fmt.Errorf("%w: a number is cut off", ErrCorrupt)
 }

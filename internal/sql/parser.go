@@ -2,7 +2,6 @@ package sql
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -60,7 +59,7 @@ func (p *parser) parseTableName() (string, error) {
 }
 
 func (p *parser) parseColumnName() (string, error) {
-	return p.parseName("a column name", slices.Concat(reservedWords, expressionWords))
+	return p.parseName("a column name", reservedColumnWords)
 }
 
 // parseName parses a name, which can't be one of the reserved words unless it has quotes.

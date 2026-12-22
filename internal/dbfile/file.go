@@ -1,4 +1,4 @@
-// Package dbfile reads the tables and the schema in a SQLite database file.
+// Package dbfile reads the schema, tables and indexes in a SQLite database file.
 //
 // It follows the format that https://www.sqlite.org/fileformat.html describes, and takes no locks, so another
 // program must not change the file at the same time.
@@ -78,12 +78,12 @@ func (f *File) Close() error {
 // readPage returns the usable bytes of a page. Page numbers start at 1.
 func (f *File) readPage(number uint32) ([]byte, error) {
 	if number == 0 {
-		return nil, fmt.Errorf("%w: a page number is 0", errCorrupt)
+		return nil, fmt.Errorf("%w: a page number is 0", ErrCorrupt)
 	}
 	page := make([]byte, f.usableSize)
 	_, err := f.file.ReadAt(page, (int64(number)-1)*int64(f.pageSize))
 	if errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: page %d is after the end of the file", errCorrupt, number)
+		return nil, fmt.Errorf("%w: page %d is after the end of the file", ErrCorrupt, number)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read page %d: %w", number, err)
@@ -125,7 +125,7 @@ func newFile(osFile *os.File) (*File, error) {
 	hasPageCount := binary.BigEndian.Uint32(header[pageCountVersionOffset:]) == binary.BigEndian.Uint32(header[changeCountOffset:])
 	pageCount := int64(binary.BigEndian.Uint32(header[pageCountOffset:]))
 	if hasPageCount && pageCount*int64(pageSize) > stat.Size() {
-		return nil, fmt.Errorf("%w: the file is shorter than its %d pages", errCorrupt, pageCount)
+		return nil, fmt.Errorf("%w: the file is shorter than its %d pages", ErrCorrupt, pageCount)
 	}
 	return &File{file: osFile, size: stat.Size(), pageSize: pageSize, usableSize: usableSize}, nil
 }

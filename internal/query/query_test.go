@@ -72,12 +72,15 @@ func TestRunRejectsQueriesThatItCannotAnswer(t *testing.T) {
 func TestRunNeedsComputedDefaultOnlyInOlderRows(t *testing.T) {
 	path := sqlitetest.Create(t, `
 		CREATE TABLE t (a); INSERT INTO t VALUES (7); ALTER TABLE t ADD COLUMN b DEFAULT (- -5);
-		CREATE TABLE u (a, b DEFAULT (- -5)); INSERT INTO u (a) VALUES (7);`)
+		CREATE TABLE u (a, b DEFAULT (- -5)); INSERT INTO u (a) VALUES (7);
+		CREATE TABLE v (a); INSERT INTO v VALUES (1), (2); ALTER TABLE v ADD COLUMN b DEFAULT (- -5);
+		UPDATE v SET b = 5 WHERE a = 1; CREATE INDEX v_b ON v (b);`)
 	file := openFile(t, path)
 	for statement, want := range map[string]string{
-		"SELECT a FROM t":        "7\n",
-		"SELECT count(*) FROM t": "1\n",
-		"SELECT b FROM u":        "5\n",
+		"SELECT a FROM t":                       "7\n",
+		"SELECT count(*) FROM t":                "1\n",
+		"SELECT b FROM u":                       "5\n",
+		"SELECT a FROM v WHERE a = 1 AND b = 5": "1\n",
 	} {
 		if got, err := runText(file, statement); err != nil || got != want {
 			t.Errorf("Run(%q) = %q, %v, want %q", statement, got, err, want)

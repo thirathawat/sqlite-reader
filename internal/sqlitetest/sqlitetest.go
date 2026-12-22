@@ -13,7 +13,8 @@ import (
 func Create(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	Run(t, path, script)
+	// Builds of sqlite3 have different defaults. Some refuse to change the schema table, and some add pages for auto-vacuum.
+	Run(t, path, ".dbconfig defensive off\nPRAGMA auto_vacuum = none;\n"+script)
 	return path
 }
 

@@ -182,8 +182,8 @@ func TestRowsRejectsCorruptPages(t *testing.T) {
 			corrupt(content[(root-1)*pageSize:root*pageSize], content[(leaf-1)*pageSize:leaf*pageSize])
 			path := filepath.Join(t.TempDir(), "corrupt.db")
 			writeFile(t, path, content)
-			if _, err := readRows(openFile(t, path), "t"); !errors.Is(err, errCorrupt) {
-				t.Errorf("Rows() error = %v, want %v", err, errCorrupt)
+			if _, err := readRows(openFile(t, path), "t"); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("Rows() error = %v, want %v", err, ErrCorrupt)
 			}
 		})
 	}
@@ -196,8 +196,8 @@ func TestRowsRejectsCellInsidePageHeader(t *testing.T) {
 	// The end of the header and the pointers happen to look like a row without values.
 	binary.BigEndian.PutUint16(content[lastPointer:], 5)
 	writeFile(t, path, content)
-	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, errCorrupt) {
-		t.Errorf("Rows() = %v, %v, want %v", rows, err, errCorrupt)
+	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Rows() = %v, %v, want %v", rows, err, ErrCorrupt)
 	}
 }
 
@@ -222,7 +222,7 @@ func TestReadTreePageChecksWhereCellsStart(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "changed.db")
 				writeFile(t, path, content)
 				_, err := openFile(t, path).newTreeWalk().readTreePage(uint32(tt.number), 0)
-				if gotErr := errors.Is(err, errCorrupt); gotErr != wantErr {
+				if gotErr := errors.Is(err, ErrCorrupt); gotErr != wantErr {
 					t.Errorf("readTreePage() with a cell at %d: error = %v, want a corruption error: %t", offset, err, wantErr)
 				}
 			}
@@ -233,8 +233,8 @@ func TestReadTreePageChecksWhereCellsStart(t *testing.T) {
 func TestReadPayloadRejectsSizeOverTheMaximum(t *testing.T) {
 	// Without an open file, going on to the overflow pages gives another error.
 	walk := (&File{size: 1 << 40, pageSize: 512, usableSize: 512}).newTreeWalk()
-	if _, err := walk.readPayload(bytes.Repeat([]byte{1}, 512), maxPayloadSize+1, 100); !errors.Is(err, errCorrupt) {
-		t.Errorf("readPayload() error = %v, want %v", err, errCorrupt)
+	if _, err := walk.readPayload(bytes.Repeat([]byte{1}, 512), maxPayloadSize+1, 100); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("readPayload() error = %v, want %v", err, ErrCorrupt)
 	}
 }
 
@@ -267,8 +267,8 @@ func TestRowsRejectsTreeWithTooManyLevels(t *testing.T) {
 		copy(leaf[cellStart:], []byte{2, byte(interiorCount + 1 - level), 2, 0})
 	}
 	writeFile(t, path, content)
-	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, errCorrupt) {
-		t.Errorf("Rows() returned %d rows and the error %v, want %v", len(rows), err, errCorrupt)
+	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Rows() returned %d rows and the error %v, want %v", len(rows), err, ErrCorrupt)
 	}
 }
 
@@ -281,8 +281,8 @@ func TestRowsRejectsReservedSerialType(t *testing.T) {
 	const serialTypeOffset = 3
 	cell[serialTypeOffset] = 10
 	writeFile(t, path, content)
-	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, errCorrupt) {
-		t.Errorf("Rows() = %v, %v, want %v", rows, err, errCorrupt)
+	if rows, err := readRows(openFile(t, path), "t"); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Rows() = %v, %v, want %v", rows, err, ErrCorrupt)
 	}
 }
 
@@ -369,5 +369,127 @@ func TestCorruptFilesDoNotPanic(t *testing.T) {
 	// Some changes leave a readable file, but if none fails, the changes don't reach the reader.
 	if failedReads == 0 {
 		t.Error("Rows() read every corrupt file, want errors for some")
+	}
+}
+
+// rootPages returns the root page of each object by its name.
+func rootPages(t *testing.T, file *File) map[string]uint32 {
+	t.Helper()
+	objects, err := file.ReadObjects()
+	if err != nil {
+		t.Fatalf("ReadObjects() error = %v", err)
+	}
+	pages := make(map[string]uint32)
+	for _, object := range objects {
+		pages[object.Name] = object.RootPage
+	}
+	return pages
+}
+
+func TestRowReaderFindsEveryRow(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		WITH RECURSIVE n (i) AS (VALUES (-1000) UNION ALL SELECT i + 2 FROM n WHERE i < 1000)
+		INSERT INTO t (rowid, a) SELECT i, 'row ' || i FROM n;`)
+	file := openFile(t, path)
+	reader := file.NewRowReader(rootPages(t, file)["t"])
+	for id := int64(-1001); id <= 1001; id++ {
+		row, ok, err := reader.ReadRow(id)
+		if err != nil {
+			t.Fatalf("ReadRow(%d) error = %v", id, err)
+		}
+		if exists := id%2 == 0; ok != exists {
+			t.Errorf("ReadRow(%d) found the row: %t, want %t", id, ok, exists)
+		}
+		if ok && (row.ID != id || row.Values[0] != fmt.Sprintf("row %d", id)) {
+			t.Errorf("ReadRow(%d) = %+v, want the row with that ID", id, row)
+		}
+	}
+}
+
+func TestRowReaderReadsRowsInAnyOrder(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+		INSERT INTO t SELECT i || printf('%.*c', 600, 'x') FROM n;`)
+	file := openFile(t, path)
+	reader := file.NewRowReader(rootPages(t, file)["t"])
+	for _, id := range []int64{50, 50, 100, 1, 2, 2, 51, 53, 52} {
+		row, ok, err := reader.ReadRow(id)
+		if err != nil || !ok || row.ID != id || !strings.HasPrefix(row.Values[0].(string), fmt.Sprintf("%dx", id)) {
+			t.Errorf("ReadRow(%d) = %.20v, %t, %v, want the row with that ID", id, row, ok, err)
+		}
+	}
+}
+
+func TestRowReaderReadsNextRowFromTheSamePage(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO t SELECT i FROM n;`)
+	file := openFile(t, path)
+	const root, pageSize = 2, 512
+	reader := file.NewRowReader(root)
+	if _, _, err := reader.ReadRow(1); err != nil {
+		t.Fatalf("ReadRow(1) error = %v", err)
+	}
+	content := readFile(t, path)
+	clear(content[(root-1)*pageSize : root*pageSize])
+	writeFile(t, path, content)
+	if row, ok, err := reader.ReadRow(2); err != nil || !ok || row.ID != 2 {
+		t.Errorf("ReadRow(2) = %+v, %t, %v, want the row without reading the root again", row, ok, err)
+	}
+	if row, _, err := reader.ReadRow(500); err == nil {
+		t.Errorf("ReadRow(500) = %+v, want an error for the broken root", row)
+	}
+}
+
+func TestRowReaderReadsRowAgainAfterAnError(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+		INSERT INTO t SELECT printf('%.*c', 600, 'x') FROM n;`)
+	content := readFile(t, path)
+	const root, pageSize = 2, 512
+	page := content[(root-1)*pageSize : root*pageSize]
+	firstCell := binary.BigEndian.Uint16(page[interiorPageHeaderSize:])
+	binary.BigEndian.PutUint32(page[firstCell:], 0xffffffff)
+	writeFile(t, path, content)
+	reader := openFile(t, path).NewRowReader(root)
+	for _, step := range []struct {
+		id      int64
+		wantErr error
+	}{{100, nil}, {1, ErrCorrupt}, {100, nil}} {
+		if _, _, err := reader.ReadRow(step.id); !errors.Is(err, step.wantErr) {
+			t.Errorf("ReadRow(%d) error = %v, want %v", step.id, err, step.wantErr)
+		}
+	}
+}
+
+func TestRowReaderRejectsOverflowPageThatIsTheLeaf(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		INSERT INTO t VALUES (1), (printf('%.*c', 600, 'x'));`)
+	content := readFile(t, path)
+	const root, pageSize = 2, 512
+	leaf := content[(root-1)*pageSize : root*pageSize]
+	overflowLink := bytes.LastIndex(leaf, []byte{0, 0, 0, root + 1})
+	if overflowLink < 0 {
+		t.Fatal("the leaf has no link to the overflow page")
+	}
+	binary.BigEndian.PutUint32(leaf[overflowLink:], root)
+	writeFile(t, path, content)
+	reader := openFile(t, path).NewRowReader(root)
+	if _, _, err := reader.ReadRow(1); err != nil {
+		t.Fatalf("ReadRow(1) error = %v", err)
+	}
+	if _, _, err := reader.ReadRow(2); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("ReadRow(2) error = %v, want %v", err, ErrCorrupt)
+	}
+}
+
+func TestRowReaderRejectsTreeWithCycle(t *testing.T) {
+	path := sqlitetest.Create(t, `PRAGMA page_size = 512; CREATE TABLE t (a);
+		WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO t SELECT i FROM n;`)
+	content := readFile(t, path)
+	const root, rightmostChild = 2, 512 + 8
+	binary.BigEndian.PutUint32(content[rightmostChild:], root)
+	writeFile(t, path, content)
+	if row, _, err := openFile(t, path).NewRowReader(root).ReadRow(500); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("ReadRow(500) = %+v, %v, want the error %v", row, err, ErrCorrupt)
 	}
 }

@@ -8,8 +8,12 @@ import (
 // ObjectType is the kind of a schema object.
 type ObjectType string
 
-// TableObject is the type of tables, including virtual tables.
-const TableObject ObjectType = "table"
+const (
+	// TableObject is the type of tables, including virtual tables.
+	TableObject ObjectType = "table"
+	// IndexObject is the type of indexes.
+	IndexObject ObjectType = "index"
+)
 
 // Object is a table, index, view or trigger in the schema of a database.
 type Object struct {
@@ -46,7 +50,7 @@ func (f *File) ReadObjects() ([]Object, error) {
 func newObject(values []Value) (Object, error) {
 	const columnCount = 5
 	if len(values) != columnCount {
-		return Object{}, fmt.Errorf("%w: a row has %d columns, want %d", errCorrupt, len(values), columnCount)
+		return Object{}, fmt.Errorf("%w: a row has %d columns, want %d", ErrCorrupt, len(values), columnCount)
 	}
 	objectType, hasType := values[0].(string)
 	name, hasName := values[1].(string)
@@ -61,7 +65,7 @@ func newObject(values []Value) (Object, error) {
 		hasSQL = true
 	}
 	if !hasType || !hasName || !hasTableName || !hasRootPage || !hasSQL || rootPage < 0 || rootPage > math.MaxUint32 {
-		return Object{}, fmt.Errorf("%w: a row has an invalid value", errCorrupt)
+		return Object{}, fmt.Errorf("%w: a row has an invalid value", ErrCorrupt)
 	}
 	return Object{
 		Type:      ObjectType(objectType),

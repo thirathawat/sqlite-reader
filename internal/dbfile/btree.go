@@ -11,7 +11,9 @@ import (
 type pageKind byte
 
 const (
+	interiorIndexPage pageKind = 0x02
 	interiorTablePage pageKind = 0x05
+	leafIndexPage     pageKind = 0x0a
 	leafTablePage     pageKind = 0x0d
 )
 
@@ -27,7 +29,8 @@ const (
 // maxTreeDepth is the largest number of levels that SQLite allows in a b-tree.
 const maxTreeDepth = 20
 
-var errCorrupt = errors.New("the database file is corrupt")
+// ErrCorrupt is the error for a file whose content breaks the rules of the file format.
+var ErrCorrupt = errors.New("the database file is corrupt")
 
 // treePage is a page of a b-tree.
 type treePage struct {
@@ -52,7 +55,7 @@ func (f *File) newTreeWalk() treeWalk {
 // readPage returns the usable bytes of a page.
 func (w treeWalk) readPage(number uint32) ([]byte, error) {
 	if w.visited[number] {
-		return nil, fmt.Errorf("%w: page %d is used twice", errCorrupt, number)
+		return nil, fmt.Errorf("%w: page %d is used twice", ErrCorrupt, number)
 	}
 	w.visited[number] = true
 	return w.file.readPage(number)
@@ -61,7 +64,7 @@ func (w treeWalk) readPage(number uint32) ([]byte, error) {
 // readTreePage reads a page at a depth below the root, which is at depth 0.
 func (w treeWalk) readTreePage(number uint32, depth int) (treePage, error) {
 	if depth >= maxTreeDepth {
-		return treePage{}, fmt.Errorf("%w: a b-tree has more than %d levels", errCorrupt, maxTreeDepth)
+		return treePage{}, fmt.Errorf("%w: a b-tree has more than %d levels", ErrCorrupt, maxTreeDepth)
 	}
 	data, err := w.readPage(number)
 	if err != nil {
@@ -74,13 +77,13 @@ func (w treeWalk) readTreePage(number uint32, depth int) (treePage, error) {
 
 	page := treePage{kind: pageKind(header[0])}
 	pointers := header[leafPageHeaderSize:]
-	if page.kind == interiorTablePage {
+	if page.kind == interiorTablePage || page.kind == interiorIndexPage {
 		page.rightmostChild = binary.BigEndian.Uint32(header[rightmostChildOffset:])
 		pointers = header[interiorPageHeaderSize:]
 	}
 	cellCount := int(binary.BigEndian.Uint16(header[cellCountOffset:]))
 	if cellCount == 0 && depth > 0 {
-		return treePage{}, fmt.Errorf("%w: page %d is empty but isn't the root of its tree", errCorrupt, number)
+		return treePage{}, fmt.Errorf("%w: page %d is empty but isn't the root of its tree", ErrCorrupt, number)
 	}
 	// No cell can start after the pointers if they don't fit on the page, so the loop stops at the first one.
 	endOfPointers := len(data) - len(pointers) + cellCount*cellPointerSize
@@ -88,7 +91,7 @@ func (w treeWalk) readTreePage(number uint32, depth int) (treePage, error) {
 	for i := range page.cells {
 		offset := int(binary.BigEndian.Uint16(pointers[i*cellPointerSize:]))
 		if offset < endOfPointers || offset > len(data) {
-			return treePage{}, fmt.Errorf("%w: a cell of page %d starts in the wrong place", errCorrupt, number)
+			return treePage{}, fmt.Errorf("%w: a cell of page %d starts in the wrong place", ErrCorrupt, number)
 		}
 		page.cells[i] = data[offset:]
 	}
@@ -98,7 +101,7 @@ func (w treeWalk) readTreePage(number uint32, depth int) (treePage, error) {
 // cutPageNumber splits b into the page number at its start and the rest.
 func cutPageNumber(b []byte) (number uint32, rest []byte, err error) {
 	if len(b) < pageNumberSize {
-		return 0, nil, fmt.Errorf("%w: a page number is cut off", errCorrupt)
+		return 0, nil, fmt.Errorf("%w: a page number is cut off", ErrCorrupt)
 	}
 	return binary.BigEndian.Uint32(b), b[pageNumberSize:], nil
 }
@@ -111,14 +114,14 @@ const maxPayloadSize = math.MaxInt32
 func (w treeWalk) readPayload(cell []byte, size uint64, maxLocalSize int) ([]byte, error) {
 	// This check also limits the memory and the pages that a corrupt size can use.
 	if size > uint64(min(w.file.size, maxPayloadSize)) {
-		return nil, fmt.Errorf("%w: a payload of %d bytes is too large", errCorrupt, size)
+		return nil, fmt.Errorf("%w: a payload of %d bytes is too large", ErrCorrupt, size)
 	}
 	localSize := int(size)
 	if localSize > maxLocalSize {
 		localSize = w.file.overflowingLocalSize(localSize, maxLocalSize)
 	}
 	if localSize > len(cell) {
-		return nil, fmt.Errorf("%w: a payload ends outside its page", errCorrupt)
+		return nil, fmt.Errorf("%w: a payload ends outside its page", ErrCorrupt)
 	}
 	if localSize == int(size) {
 		return cell[:localSize], nil
@@ -145,6 +148,11 @@ func (w treeWalk) readPayload(cell []byte, size uint64, maxLocalSize int) ([]byt
 // maxLocalTableSize is the size of the largest payload that a table leaf cell holds without overflow pages.
 func (f *File) maxLocalTableSize() int {
 	return f.usableSize - 35
+}
+
+// maxLocalIndexSize is the size of the largest payload that an index cell holds without overflow pages.
+func (f *File) maxLocalIndexSize() int {
+	return (f.usableSize-12)*64/255 - 23
 }
 
 // overflowingLocalSize returns how much of a payload with overflow pages stays in its cell. The file format chooses it

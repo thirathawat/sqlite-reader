@@ -19,7 +19,7 @@ func (f *File) Rows(rootPage uint32) iter.Seq2[Row, error] {
 		isFirst, lastID := true, int64(0)
 		f.newTreeWalk().yieldRows(rootPage, 0, func(row Row, err error) bool {
 			if err == nil && !isFirst && row.ID <= lastID {
-				yield(Row{}, fmt.Errorf("%w: the row IDs %d and %d are out of order", errCorrupt, lastID, row.ID))
+				yield(Row{}, fmt.Errorf("%w: the row IDs %d and %d are out of order", ErrCorrupt, lastID, row.ID))
 				return false
 			}
 			isFirst, lastID = false, row.ID
@@ -62,9 +62,94 @@ func (w treeWalk) yieldRows(number uint32, depth int, yield func(Row, error) boo
 		}
 		return w.yieldRows(page.rightmostChild, depth+1, yield)
 	default:
-		yield(Row{}, fmt.Errorf("%w: page %d isn't part of a table", errCorrupt, number))
+		yield(Row{}, fmt.Errorf("%w: page %d isn't part of a table", ErrCorrupt, number))
 		return false
 	}
+}
+
+// RowReader reads the rows of a table by their IDs. If the IDs increase, it reads rows on the same page faster. It isn't
+// safe for concurrent use.
+type RowReader struct {
+	file     *File
+	rootPage uint32
+	// lastWalk ended on a leaf page. nextCells are the cells on that page that ReadRow hasn't passed yet.
+	lastWalk  treeWalk
+	nextCells [][]byte
+}
+
+// NewRowReader returns a reader for the table with its root at rootPage.
+func (f *File) NewRowReader(rootPage uint32) *RowReader {
+	return &RowReader{file: f, rootPage: rootPage}
+}
+
+// ReadRow reads the row with an ID. If there is no such row, ok is false.
+func (r *RowReader) ReadRow(id int64) (row Row, ok bool, err error) {
+	row, ok, err = r.readFromNextCells(id)
+	if ok || err != nil {
+		return row, ok, err
+	}
+	walk := r.file.newTreeWalk()
+	number := r.rootPage
+	for depth := 0; ; depth++ {
+		page, err := walk.readTreePage(number, depth)
+		if err != nil {
+			return Row{}, false, err
+		}
+		switch page.kind {
+		case leafTablePage:
+			r.lastWalk, r.nextCells = walk, page.cells
+			return r.readFromNextCells(id)
+		case interiorTablePage:
+			number, err = page.childWithRow(id)
+			if err != nil {
+				return Row{}, false, err
+			}
+		default:
+			return Row{}, false, fmt.Errorf("%w: page %d isn't part of a table", ErrCorrupt, number)
+		}
+	}
+}
+
+// readFromNextCells reads the row with an ID if one of the next cells has it.
+func (r *RowReader) readFromNextCells(id int64) (row Row, ok bool, err error) {
+	for len(r.nextCells) > 0 {
+		cell := r.nextCells[0]
+		_, afterSize, err := cutVarint(cell)
+		if err != nil {
+			return Row{}, false, err
+		}
+		cellID, _, err := cutVarint(afterSize)
+		if err != nil {
+			return Row{}, false, err
+		}
+		if int64(cellID) > id {
+			return Row{}, false, nil
+		}
+		r.nextCells = r.nextCells[1:]
+		if int64(cellID) == id {
+			row, err := r.lastWalk.decodeRow(cell)
+			return row, err == nil, err
+		}
+	}
+	return Row{}, false, nil
+}
+
+// childWithRow returns the page below an interior table page that has the row with an ID, if the row exists.
+func (p treePage) childWithRow(id int64) (uint32, error) {
+	for _, cell := range p.cells {
+		child, rest, err := cutPageNumber(cell)
+		if err != nil {
+			return 0, err
+		}
+		maxID, _, err := cutVarint(rest)
+		if err != nil {
+			return 0, err
+		}
+		if id <= int64(maxID) {
+			return child, nil
+		}
+	}
+	return p.rightmostChild, nil
 }
 
 // decodeRow decodes a cell of a table leaf page, which has the payload size, the row ID and the payload.

@@ -17,6 +17,7 @@ type table struct {
 	file     *dbfile.File
 	rootPage uint32
 	columns  []sql.Column
+	indexes  []dbfile.Object
 }
 
 // openTable finds a table by its name, which isn't case-sensitive.
@@ -35,7 +36,10 @@ func openTable(file *dbfile.File, name string) (table, error) {
 	if err != nil {
 		return table{}, fmt.Errorf("read the columns of %s: %w", name, err)
 	}
-	return table{file: file, rootPage: objects[index].RootPage, columns: columns}, nil
+	indexes := slices.DeleteFunc(slices.Clone(objects), func(o dbfile.Object) bool {
+		return o.Type != dbfile.IndexObject || !sql.IsSameName(o.TableName, name)
+	})
+	return table{file: file, rootPage: objects[index].RootPage, columns: columns, indexes: indexes}, nil
 }
 
 // columnIndexes returns the indexes of the columns that a query returns.
@@ -74,7 +78,7 @@ func (t table) columnIndex(name string) (int, error) {
 // matchingRows returns the rows of the table that match every filter.
 func (t table) matchingRows(filters []filter) iter.Seq2[dbfile.Row, error] {
 	return func(yield func(dbfile.Row, error) bool) {
-		for row, err := range t.file.Rows(t.rootPage) {
+		for row, err := range t.candidateRows(filters) {
 			isMatch := false
 			if err == nil {
 				isMatch, err = t.matchesAll(row, filters)
