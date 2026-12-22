@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,27 @@ func TestRunMatchesSQLite(t *testing.T) {
 				INSERT INTO t (a) VALUES (2);`,
 			statements: []string{"SELECT * FROM t"},
 		},
+		"comparisons": {
+			script: `CREATE TABLE inputs (v);
+				INSERT INTO inputs VALUES (NULL), (0), (5), (-5), (5.0), (5.5), (9007199254740993), (9007199254740992.0),
+					(9223372036854775807), (9223372036854775807.0), (-9223372036854775808), (1e999), (-1e999), (''), ('5'), ('5.0'),
+					(' 5 '), ('5e0'), ('0x5'), ('abc'), ('ABC'), ('Abc '), ('abc  '), ('ab'), ('é'), ('É'), (x''), (x'35'), (x'616263'), (x'ff');
+				CREATE TABLE t (id INTEGER PRIMARY KEY, untyped, words TEXT, whole INT, fraction REAL, amount NUMERIC, bytes BLOB,
+					folded TEXT COLLATE NOCASE, trimmed TEXT COLLATE RTRIM);
+				INSERT INTO t (untyped, words, whole, fraction, amount, bytes, folded, trimmed) SELECT v, v, v, v, v, v, v, v FROM inputs;
+				ALTER TABLE t ADD COLUMN later INT DEFAULT '5';`,
+			statements: comparisonStatements(),
+		},
+		"several conditions": {
+			script: "CREATE TABLE t (a, b); INSERT INTO t VALUES (1, 1), (1, 2), (2, 1), (1, 3), (1, 2);",
+			statements: []string{
+				"SELECT rowid FROM t WHERE a = 1 AND b = 2",
+				"SELECT rowid FROM t WHERE b = 2 AND a = 1 LIMIT 1",
+				"SELECT rowid FROM t WHERE b > 1 AND b < 3 AND a IS NOT NULL",
+				"SELECT count(*) FROM t WHERE a = 1 AND b != 3",
+				"SELECT count(*) FROM t WHERE a = 1 LIMIT 1",
+			},
+		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -132,6 +154,34 @@ func unusualTypesStatements() []string {
 			fmt.Sprintf("SELECT rowid, c, b FROM key%d", i),
 			fmt.Sprintf("SELECT rowid, c, b FROM constraint%d", i),
 			fmt.Sprintf("SELECT c FROM added%d", i))
+	}
+	return statements
+}
+
+// comparisonStatements returns a statement for each combination of a column, an operator and a literal.
+func comparisonStatements() []string {
+	columns := []string{"id", "untyped", "words", "whole", "fraction", "amount", "bytes", "folded", "trimmed", "later", "rowid"}
+	textColumns := []string{"words", "folded", "trimmed"}
+	literals := []string{
+		"NULL", "0", "5", "-5", "0x5", "9007199254740993", "9223372036854775807", "-9223372036854775808", "''", "'5'", "'5.0'",
+		"' 5 '", "'5e0'", "'0x5'", "'+5'", "'5.'", "'abc'", "'ABC'", "'abc '", "'é'", "x''", "x'35'", "x'616263'",
+	}
+	// A column with the TEXT affinity can't be compared with these.
+	floats := []string{"5.0", "5.5", "1e14", "1e15", "-1e17", "-1e19", "1e999", "9007199254740992.0", "9223372036854775808"}
+	var statements []string
+	for _, column := range columns {
+		columnLiterals := literals
+		if !slices.Contains(textColumns, column) {
+			columnLiterals = slices.Concat(literals, floats)
+		}
+		for _, literal := range columnLiterals {
+			for _, operator := range []string{"=", "!=", "<", "<=", ">", ">="} {
+				statements = append(statements, fmt.Sprintf("SELECT id FROM t WHERE %s %s %s", column, operator, literal))
+			}
+		}
+		statements = append(statements,
+			fmt.Sprintf("SELECT id FROM t WHERE %s IS NULL", column),
+			fmt.Sprintf("SELECT id FROM t WHERE %s IS NOT NULL", column))
 	}
 	return statements
 }

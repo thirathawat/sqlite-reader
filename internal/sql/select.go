@@ -23,13 +23,15 @@ type Select struct {
 	Result ResultKind
 	// Columns has the names in the query. It's empty unless Result is NamedColumns.
 	Columns []string
+	// Where has the conditions. A row must match all of them. It's empty without a WHERE clause.
+	Where []Condition
 	// Limit is the largest number of rows to return. Without a LIMIT clause, it's math.MaxInt64.
 	Limit int64
 }
 
 // ParseSelect parses a SELECT statement with this form:
 //
-//	SELECT {* | COUNT(*) | column, ...} FROM table [LIMIT count]
+//	SELECT {* | COUNT(*) | column, ...} FROM table [WHERE condition [AND condition ...]] [LIMIT count]
 func ParseSelect(statement string) (Select, error) {
 	p, err := newParser(statement)
 	if err != nil {
@@ -42,7 +44,7 @@ func ParseSelect(statement string) (Select, error) {
 	for p.takeSymbol(";") {
 	}
 	if p.peek(0).kind != tokenEnd {
-		return Select{}, p.unexpected("LIMIT or its end")
+		return Select{}, fmt.Errorf("found %s, which isn't supported here", p.peek(0))
 	}
 	return query, nil
 }
@@ -61,6 +63,10 @@ func (p *parser) parseSelect() (Select, error) {
 		return Select{}, p.unexpected("FROM")
 	}
 	query.Table, err = p.parseTableName()
+	if err != nil {
+		return Select{}, err
+	}
+	query.Where, err = p.parseWhere()
 	if err != nil {
 		return Select{}, err
 	}

@@ -19,14 +19,19 @@ func Run(file *dbfile.File, statement string) (iter.Seq2[[]dbfile.Value, error],
 	if err != nil {
 		return nil, err
 	}
+	filters, err := table.newFilters(query.Where)
+	if err != nil {
+		return nil, err
+	}
+	rows := table.matchingRows(filters)
 	if query.Result == sql.RowCount {
-		return limitRows(table.count(), query.Limit), nil
+		return limitRows(count(rows), query.Limit), nil
 	}
 	columns, err := table.columnIndexes(query)
 	if err != nil {
 		return nil, err
 	}
-	return limitRows(table.selectColumns(columns), query.Limit), nil
+	return limitRows(table.selectColumns(rows, columns), query.Limit), nil
 }
 
 // limitRows returns the first rows of a sequence, up to limit.

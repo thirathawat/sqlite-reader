@@ -71,11 +71,44 @@ func (t table) columnIndex(name string) (int, error) {
 	return 0, fmt.Errorf("no such column: %s", name)
 }
 
-// count returns one row with the number of rows in the table.
-func (t table) count() iter.Seq2[[]dbfile.Value, error] {
+// matchingRows returns the rows of the table that match every filter.
+func (t table) matchingRows(filters []filter) iter.Seq2[dbfile.Row, error] {
+	return func(yield func(dbfile.Row, error) bool) {
+		for row, err := range t.file.Rows(t.rootPage) {
+			isMatch := false
+			if err == nil {
+				isMatch, err = t.matchesAll(row, filters)
+			}
+			if err != nil {
+				yield(dbfile.Row{}, err)
+				return
+			}
+			if isMatch && !yield(row, nil) {
+				return
+			}
+		}
+	}
+}
+
+// matchesAll reports whether a row matches every filter.
+func (t table) matchesAll(row dbfile.Row, filters []filter) (bool, error) {
+	for _, filter := range filters {
+		value, err := t.value(row, filter.column)
+		if err != nil {
+			return false, err
+		}
+		if !filter.matches(value) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// count returns one row with the number of rows in a sequence.
+func count(rows iter.Seq2[dbfile.Row, error]) iter.Seq2[[]dbfile.Value, error] {
 	return func(yield func([]dbfile.Value, error) bool) {
 		var count int64
-		for _, err := range t.file.Rows(t.rootPage) {
+		for _, err := range rows {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -86,10 +119,10 @@ func (t table) count() iter.Seq2[[]dbfile.Value, error] {
 	}
 }
 
-// selectColumns returns the values of every row in the columns at indexes.
-func (t table) selectColumns(indexes []int) iter.Seq2[[]dbfile.Value, error] {
+// selectColumns returns the values of rows in the columns at indexes.
+func (t table) selectColumns(rows iter.Seq2[dbfile.Row, error], indexes []int) iter.Seq2[[]dbfile.Value, error] {
 	return func(yield func([]dbfile.Value, error) bool) {
-		for row, err := range t.file.Rows(t.rootPage) {
+		for row, err := range rows {
 			if err != nil {
 				yield(nil, err)
 				return
@@ -114,12 +147,20 @@ func (t table) values(row dbfile.Row, indexes []int) ([]dbfile.Value, error) {
 	return values, nil
 }
 
+// column returns the column at index.
+func (t table) column(index int) sql.Column {
+	if index == rowIDColumn {
+		return sql.Column{Name: "rowid", Affinity: sql.IntegerAffinity, Collation: sql.BinaryCollation, IsRowID: true}
+	}
+	return t.columns[index]
+}
+
 // value returns the value of a row in the column at index.
 func (t table) value(row dbfile.Row, index int) (dbfile.Value, error) {
-	if index == rowIDColumn || t.columns[index].IsRowID {
+	column := t.column(index)
+	if column.IsRowID {
 		return row.ID, nil
 	}
-	column := t.columns[index]
 	if index < len(row.Values) {
 		value := row.Values[index]
 		// To save space, SQLite stores whole numbers in these columns as integers.

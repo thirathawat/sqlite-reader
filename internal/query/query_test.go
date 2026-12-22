@@ -83,8 +83,10 @@ func TestRunNeedsComputedDefaultOnlyInOlderRows(t *testing.T) {
 			t.Errorf("Run(%q) = %q, %v, want %q", statement, got, err, want)
 		}
 	}
-	if got, err := runText(file, "SELECT b FROM t"); err == nil {
-		t.Errorf("Run() for a row without the default = %q, want an error", got)
+	for _, statement := range []string{"SELECT b FROM t", "SELECT count(*) FROM t WHERE b = 5"} {
+		if got, err := runText(file, statement); err == nil {
+			t.Errorf("Run(%q) = %q, want an error, because a row doesn't have the default", statement, got)
+		}
 	}
 }
 
@@ -108,9 +110,10 @@ func TestRunReadsNoMoreRowsThanTheLimit(t *testing.T) {
 	path := sqlitetest.Create(t, "PRAGMA page_size = 512; CREATE TABLE t (a); INSERT INTO t VALUES (1), (printf('%.*c', 5000, 'x'));")
 	breakLastPageLink(t, path)
 	file := openFile(t, path)
-	got, err := runText(file, "SELECT a FROM t LIMIT 1")
-	if err != nil || got != "1\n" {
-		t.Errorf("Run() with LIMIT 1 = %q, %v, want only the first row", got, err)
+	for _, statement := range []string{"SELECT a FROM t LIMIT 1", "SELECT a FROM t WHERE a = 1 LIMIT 1"} {
+		if got, err := runText(file, statement); err != nil || got != "1\n" {
+			t.Errorf("Run(%q) = %q, %v, want only the first row", statement, got, err)
+		}
 	}
 	if got, err := runText(file, "SELECT a FROM t"); err == nil {
 		t.Errorf("Run() without a limit = %q, want an error", got)

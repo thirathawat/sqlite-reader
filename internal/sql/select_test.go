@@ -57,3 +57,78 @@ func TestParseSelectRejectsOtherStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSelectReadsConditions(t *testing.T) {
+	tests := map[string]struct {
+		clause string
+		want   []Condition
+	}{
+		"equal":            {clause: "a = 1", want: []Condition{{Column: "a", Operator: Equal, Value: int64(1)}}},
+		"equal, long form": {clause: "a == 1", want: []Condition{{Column: "a", Operator: Equal, Value: int64(1)}}},
+		"not equal":        {clause: "a != 1.5", want: []Condition{{Column: "a", Operator: NotEqual, Value: 1.5}}},
+		"not equal, SQL form": {
+			clause: "a <> 'it''s'", want: []Condition{{Column: "a", Operator: NotEqual, Value: "it's"}},
+		},
+		"less":             {clause: "a < -9223372036854775808", want: []Condition{{Column: "a", Operator: Less, Value: int64(math.MinInt64)}}},
+		"less or equal":    {clause: "a <= + 2", want: []Condition{{Column: "a", Operator: LessOrEqual, Value: int64(2)}}},
+		"greater":          {clause: `"a" > x'4a'`, want: []Condition{{Column: "a", Operator: Greater, Value: []byte("J")}}},
+		"greater or equal": {clause: "a >= 9223372036854775808", want: []Condition{{Column: "a", Operator: GreaterOrEqual, Value: float64(1 << 63)}}},
+		"equal to null":    {clause: "a = NULL", want: []Condition{{Column: "a", Operator: Equal}}},
+		"other number forms": {
+			clause: "a = -0x10 AND a = 1_000",
+			want:   []Condition{{Column: "a", Operator: Equal, Value: int64(-16)}, {Column: "a", Operator: Equal, Value: int64(1000)}},
+		},
+		"is null":     {clause: "a is null", want: []Condition{{Column: "a", Operator: IsNull}}},
+		"is not null": {clause: "a IS NOT NULL", want: []Condition{{Column: "a", Operator: IsNotNull}}},
+		"several": {
+			clause: "a = 1 AND b IS NULL and c < 'x'",
+			want: []Condition{
+				{Column: "a", Operator: Equal, Value: int64(1)},
+				{Column: "b", Operator: IsNull},
+				{Column: "c", Operator: Less, Value: "x"},
+			},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			query := "SELECT * FROM t WHERE " + tt.clause + " LIMIT 3"
+			got, err := ParseSelect(query)
+			if err != nil {
+				t.Fatalf("ParseSelect(%q) error = %v", query, err)
+			}
+			want := Select{Table: "t", Result: AllColumns, Where: tt.want, Limit: 3}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("ParseSelect(%q) = %+v, want %+v", query, got, want)
+			}
+		})
+	}
+}
+
+func TestParseSelectRejectsOtherConditions(t *testing.T) {
+	clauses := []string{
+		"", "a", "a =", "= 1", "1 = a", "a = b", `a = "b"`, "a = 1 OR b = 2", "a = 1 AND", "a = 1 b = 2", "NOT a = 1",
+		"(a = 1)", "a = (1)", "a = 1 + 2", "a = - - 1", "a = -'1'", "a = -x'35'", "a '=' 1", "a IS 1", "a IS NOT 1", "a NOT NULL", "a LIKE 'x'",
+		"a IN (1)", "a BETWEEN 1 AND 2", "a = 0x10000000000000000", "a = TRUE", "a || 'x'",
+	}
+	for _, clause := range clauses {
+		query := "SELECT * FROM t WHERE " + clause
+		if got, err := ParseSelect(query); err == nil {
+			t.Errorf("ParseSelect(%q) = %+v, want an error", query, got)
+		}
+	}
+}
+
+func TestParseSelectDescribesTheError(t *testing.T) {
+	tests := map[string]string{
+		"SELECT * FROM t OR":             `found "OR", which isn't supported here`,
+		"SELECT * FROM t WHERE a = 1 OR": `found "OR", which isn't supported here`,
+		"SELECT * FROM t LIMIT 1 OR":     `found "OR", which isn't supported here`,
+		"SELECT * FROM t; WHERE a = 1":   `found "WHERE", which isn't supported here`,
+		"SELECT * FROM t WHERE a = b":    `found "b" where the statement needs a number, a string in single quotes, a blob, or NULL`,
+	}
+	for query, want := range tests {
+		if _, err := ParseSelect(query); err == nil || err.Error() != want {
+			t.Errorf("ParseSelect(%q) returned the error %v, want %s", query, err, want)
+		}
+	}
+}

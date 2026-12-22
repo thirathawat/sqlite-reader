@@ -14,10 +14,11 @@ var expressionWords = []string{"CAST", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_
 
 // IsSameName reports whether two names of tables or columns are the same. SQLite ignores the case of ASCII letters only.
 func IsSameName(a, b string) bool {
-	return lowerASCII(a) == lowerASCII(b)
+	return LowerASCII(a) == LowerASCII(b)
 }
 
-func lowerASCII(text string) string {
+// LowerASCII returns text with its ASCII letters in lower case. SQLite leaves other letters as they are.
+func LowerASCII(text string) string {
 	lower := []byte(text)
 	for i, b := range lower {
 		if 'A' <= b && b <= 'Z' {

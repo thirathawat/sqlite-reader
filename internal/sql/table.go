@@ -167,7 +167,7 @@ func newColumn(statement string, definition []token, isStrict bool) (Column, err
 		column.IsRowID = !isDescending
 	}
 	if collation := lastClause(definition, "COLLATE"); len(collation) > 0 {
-		column.Collation = lowerASCII(collation[0].text)
+		column.Collation = LowerASCII(collation[0].text)
 	}
 	if expression := lastClause(definition, "DEFAULT"); len(expression) > 0 {
 		value, _, ok := cutDefault(expression, column.Affinity)
@@ -200,7 +200,7 @@ func declaredType(statement string, definition []token) columnType {
 		return columnType{}
 	}
 	first, last := words[0], words[len(words)-1]
-	text := withoutGeneratedAlways(lowerASCII(statement[first.start:last.end]))
+	text := withoutGeneratedAlways(LowerASCII(statement[first.start:last.end]))
 	if first.kind == tokenWord {
 		return columnType{name: text, canBeRowID: text == "integer"}
 	}
@@ -210,7 +210,7 @@ func declaredType(statement string, definition []token) columnType {
 	name := text[1 : len(text)-1]
 	canBeRowID := name == "integer"
 	if strings.ContainsAny(name, "\"'`[") {
-		name = lowerASCII(first.text)
+		name = LowerASCII(first.text)
 	}
 	if name == "" {
 		// An empty name in quotes gives the column another affinity than no type.
