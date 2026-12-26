@@ -61,17 +61,21 @@ func TestRunRejectsIndexThatDisagreesWithItsTable(t *testing.T) {
 		value  string
 	}{
 		"missing row": {
-			script: table + "CREATE TABLE u (a); INSERT INTO u (rowid, a) VALUES (9, 'x'); CREATE INDEX other ON u (a);", value: "'x'",
+			script: table + "CREATE TABLE u (a); INSERT INTO u (rowid, a) VALUES (9, 'x'); CREATE INDEX other ON u (a);",
+			value:  "'x'",
 		},
 		"row with other key": {
-			script: table + "CREATE TABLE u (a); INSERT INTO u (rowid, a) VALUES (3, 'x'); CREATE INDEX other ON u (a);", value: "'x'",
+			script: table + "CREATE TABLE u (a); INSERT INTO u (rowid, a) VALUES (3, 'x'); CREATE INDEX other ON u (a);",
+			value:  "'x'",
 		},
 		"rows out of order": {
-			script: table + "CREATE TABLE u (a, b); INSERT INTO u VALUES ('x', 2), ('x', 1); CREATE INDEX other ON u (a, b);", value: "'x'",
+			script: table + "CREATE TABLE u (a, b); INSERT INTO u VALUES ('x', 2), ('x', 1); CREATE INDEX other ON u (a, b);",
+			value:  "'x'",
 		},
 		"row older than the column": {
 			script: `CREATE TABLE t (b); INSERT INTO t VALUES (1); ALTER TABLE t ADD COLUMN a DEFAULT 7;
-				CREATE TABLE u (a); INSERT INTO u VALUES (9); CREATE INDEX other ON u (a);`, value: "9",
+				CREATE TABLE u (a); INSERT INTO u VALUES (9); CREATE INDEX other ON u (a);`,
+			value: "9",
 		},
 	}
 	for name, tt := range tests {

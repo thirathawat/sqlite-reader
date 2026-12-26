@@ -67,7 +67,8 @@ func TestParseSelectReadsConditions(t *testing.T) {
 		"equal, long form": {clause: "a == 1", want: []Condition{{Column: "a", Operator: Equal, Value: int64(1)}}},
 		"not equal":        {clause: "a != 1.5", want: []Condition{{Column: "a", Operator: NotEqual, Value: 1.5}}},
 		"not equal, SQL form": {
-			clause: "a <> 'it''s'", want: []Condition{{Column: "a", Operator: NotEqual, Value: "it's"}},
+			clause: "a <> 'it''s'",
+			want:   []Condition{{Column: "a", Operator: NotEqual, Value: "it's"}},
 		},
 		"less":             {clause: "a < -9223372036854775808", want: []Condition{{Column: "a", Operator: Less, Value: int64(math.MinInt64)}}},
 		"less or equal":    {clause: "a <= + 2", want: []Condition{{Column: "a", Operator: LessOrEqual, Value: int64(2)}}},
